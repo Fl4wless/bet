@@ -106,9 +106,8 @@ async function tryClickBetButton(page) {
 
     await takeScreenshot(page, "before-bet-click", "Ready to bet");
 
-    // SAFETY: CLICK IS COMMENTED OUT FOR NOW UNLESS USER UNCOMMENTS
-    // await betButton.click();
-    console.log("✅ (SIMULATED) Bet button clicked.");
+    await betButton.click();
+    console.log("✅ Bet button clicked.");
 
     await page.waitForTimeout(2000);
 
