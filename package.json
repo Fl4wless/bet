@@ -8,14 +8,13 @@
     "start": "node index.js",
     "auth:web": "node auth.js",
     "auth:tg": "node tg-auth.js",
-    "list:channels": "node list-channels.js",
-    "debug:channels": "node debug-channels.js"
+    "list:channels": "node list-channels.js"
   },
   "dependencies": {
     "dotenv": "^16.6.1",
     "input": "^1.0.1",
-    "playwright": "^1.41.1",
-    "playwright-core": "^1.41.1",
+    "playwright": "1.41.1",
+    "playwright-core": "1.41.1",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "telegram": "^2.26.22"

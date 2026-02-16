@@ -271,11 +271,14 @@ async function copyTicket(browserContext, ticketUrl, retryCount = 0) {
 }
 
 async function finalize(page, channelId, ticketUrl, success) {
-  if (!success && page) {
-    await takeScreenshot(page, "finalize-failure", "Failed");
+  try {
+    if (!success && page) {
+      await takeScreenshot(page, "finalize-failure", "Failed");
+    }
+    if (channelId) await sendBetResult(channelId, ticketUrl, success);
+  } finally {
+    if (page && !page.isClosed()) await page.close();
   }
-  if (page && !page.isClosed()) await page.close();
-  if (channelId) await sendBetResult(channelId, ticketUrl, success);
 }
 
 export default copyTicket;

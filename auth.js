@@ -19,7 +19,9 @@ chromium.use(stealthPlugin());
   const page = browserContext.pages()[0] || (await browserContext.newPage());
 
   console.log("Navigating to Tipsport...");
-  await page.goto("https://www.tipsport.sk/", { waitUntil: "networkidle" });
+  await page.goto("https://www.tipsport.sk/", {
+    waitUntil: "domcontentloaded",
+  });
 
   console.log("\n--- ACTION REQUIRED ---");
   console.log("1. Please log in manually in the opened browser window.");

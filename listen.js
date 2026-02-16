@@ -22,6 +22,11 @@ const channelInputs = (process.env.CHANNELS || "")
 let isProcessing = false;
 let processingQueue = [];
 
+// ==================== Sender Name Cache (Fix #10) ====================
+
+/** @type {Map<string, string>} */
+const senderNameCache = new Map();
+
 function truncateMessage(text = "") {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > 180 ? t.slice(0, 177) + "…" : t;
@@ -54,11 +59,18 @@ async function resolveChannelIds(client, inputs) {
 
 async function getSenderName(client, senderId) {
   if (!senderId) return "Unknown";
+
+  const cacheKey = senderId.toString();
+  if (senderNameCache.has(cacheKey)) {
+    return senderNameCache.get(cacheKey);
+  }
+
   try {
     const sender = await client.getEntity(senderId);
-    return (
-      `${sender.firstName || ""} ${sender.lastName || ""}`.trim() || "Unknown"
-    );
+    const name =
+      `${sender.firstName || ""} ${sender.lastName || ""}`.trim() || "Unknown";
+    senderNameCache.set(cacheKey, name);
+    return name;
   } catch {
     return "Unknown";
   }
@@ -133,6 +145,48 @@ async function startListening(browserContext) {
 
   setTelegramClient(client);
 
+  // ==================== Reconnect Handler (Fix #7) ====================
+  let reconnectAttempts = 0;
+  const MAX_RECONNECT_ATTEMPTS = 10;
+
+  client.addEventHandler(async (update) => {
+    // GramJS fires a disconnect update when connection drops
+    if (update.className === "UpdateConnectionState") {
+      if (update.state === -1) {
+        // Disconnected
+        console.warn("⚠️ Telegram connection lost! Attempting reconnect...");
+        reconnectAttempts++;
+
+        if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+          console.error(
+            `❌ Max reconnect attempts (${MAX_RECONNECT_ATTEMPTS}) reached. Giving up.`,
+          );
+          return;
+        }
+
+        try {
+          await new Promise((r) => setTimeout(r, 3000 * reconnectAttempts)); // Exponential backoff
+          await client.connect();
+          if (client.connected) {
+            console.log("✅ Reconnected to Telegram successfully!");
+            reconnectAttempts = 0;
+          }
+        } catch (err) {
+          console.error(
+            `❌ Reconnect attempt ${reconnectAttempts} failed:`,
+            err.message,
+          );
+        }
+      } else if (update.state === 1) {
+        // Connected
+        if (reconnectAttempts > 0) {
+          console.log("✅ Telegram connection restored!");
+          reconnectAttempts = 0;
+        }
+      }
+    }
+  });
+
   const allowedChannelIds = await resolveChannelIds(client, channelInputs);
   if (allowedChannelIds.size > 0) {
     console.log(
@@ -158,6 +212,19 @@ async function startListening(browserContext) {
 
       const senderName = await getSenderName(client, msg.senderId);
       console.log(`👤 ${senderName}: ${truncateMessage(msg.message)}`);
+
+      // Repost to dedicated channel (if configured)
+      const repostChannelId = process.env.REPOST_CHANNEL_ID;
+      if (repostChannelId && peerId) {
+        try {
+          await client.forwardMessages(repostChannelId, {
+            messages: [msg.id],
+            fromPeer: peerId,
+          });
+        } catch (err) {
+          console.warn(`⚠️ Failed to repost message: ${err.message}`);
+        }
+      }
 
       const tipsportUrls = extractTipsportUrl(msg.message);
       if (tipsportUrls && tipsportUrls.length > 0) {

@@ -1,7 +1,7 @@
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions/index.js";
 import fs from "fs/promises";
-import { existsSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -19,9 +19,55 @@ const PROCESSED_URLS_FILE = path.join(__dirname, "processed_urls.json");
 const SCREENSHOTS_DIR = path.join(__dirname, "screenshots");
 const LOGS_DIR = path.join(__dirname, "logs");
 
+// Max age for screenshots in days (auto-cleanup)
+const SCREENSHOT_MAX_AGE_DAYS = 7;
+
 // Ensure directories exist on module load
 for (const dir of [SCREENSHOTS_DIR, LOGS_DIR]) {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+}
+
+// ==================== In-Memory URL Cache (Fix #2) ====================
+
+/** @type {Set<string>} */
+let processedUrlsCache = new Set();
+let urlCacheLoaded = false;
+
+async function loadUrlCache() {
+  if (urlCacheLoaded) return;
+  try {
+    const data = await fs.readFile(PROCESSED_URLS_FILE, "utf8");
+    const urls = JSON.parse(data);
+    processedUrlsCache = new Set(urls);
+  } catch {
+    processedUrlsCache = new Set();
+  }
+  urlCacheLoaded = true;
+}
+
+async function persistUrlCache() {
+  try {
+    await fs.writeFile(
+      PROCESSED_URLS_FILE,
+      JSON.stringify([...processedUrlsCache], null, 2),
+    );
+  } catch (error) {
+    console.error("Failed to save processed URLs:", error);
+  }
+}
+
+export async function isUrlProcessed(url) {
+  await loadUrlCache();
+  return processedUrlsCache.has(url);
+}
+
+export async function markUrlAsProcessed(url) {
+  await loadUrlCache();
+  if (!processedUrlsCache.has(url)) {
+    processedUrlsCache.add(url);
+    await persistUrlCache();
+    console.log(`✅ URL marked as processed: ${url.substring(0, 50)}...`);
+  }
 }
 
 // ==================== Telegram Client ====================
@@ -43,39 +89,6 @@ async function initTelegramClient() {
   });
   await telegramClient.connect();
   return telegramClient;
-}
-
-// ==================== URL Tracking ====================
-
-async function loadProcessedUrls() {
-  try {
-    const data = await fs.readFile(PROCESSED_URLS_FILE, "utf8");
-    return JSON.parse(data);
-  } catch (error) {
-    return [];
-  }
-}
-
-async function saveProcessedUrls(urls) {
-  try {
-    await fs.writeFile(PROCESSED_URLS_FILE, JSON.stringify(urls, null, 2));
-  } catch (error) {
-    console.error("Failed to save processed URLs:", error);
-  }
-}
-
-export async function isUrlProcessed(url) {
-  const processedUrls = await loadProcessedUrls();
-  return processedUrls.includes(url);
-}
-
-export async function markUrlAsProcessed(url) {
-  const processedUrls = await loadProcessedUrls();
-  if (!processedUrls.includes(url)) {
-    processedUrls.push(url);
-    await saveProcessedUrls(processedUrls);
-    console.log(`✅ URL marked as processed: ${url.substring(0, 50)}...`);
-  }
 }
 
 // ==================== Telegram Messaging ====================
@@ -126,6 +139,13 @@ export async function sendBetResult(
  */
 export async function takeScreenshot(page, filename, description = "") {
   try {
+    if (!page || page.isClosed()) {
+      console.warn(
+        `⚠️ Cannot take screenshot (${filename}): page is closed/null`,
+      );
+      return null;
+    }
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const screenshotPath = path.join(
       SCREENSHOTS_DIR,
@@ -189,5 +209,43 @@ export async function takeDebugScreenshot(page, context, error = null) {
       `❌ Failed to take debug screenshot: ${screenshotError.message}`,
     );
     return null;
+  }
+}
+
+// ==================== Screenshot Cleanup (Fix #9) ====================
+
+/**
+ * Delete screenshots older than SCREENSHOT_MAX_AGE_DAYS.
+ * Called once on startup.
+ */
+export function cleanupOldScreenshots() {
+  try {
+    if (!existsSync(SCREENSHOTS_DIR)) return;
+
+    const maxAgeMs = SCREENSHOT_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const files = readdirSync(SCREENSHOTS_DIR);
+    let deleted = 0;
+
+    for (const file of files) {
+      const filePath = path.join(SCREENSHOTS_DIR, file);
+      try {
+        const stat = statSync(filePath);
+        if (now - stat.mtimeMs > maxAgeMs) {
+          unlinkSync(filePath);
+          deleted++;
+        }
+      } catch {
+        // Skip files that can't be read
+      }
+    }
+
+    if (deleted > 0) {
+      console.log(
+        `🧹 Cleaned up ${deleted} old screenshot(s) (>${SCREENSHOT_MAX_AGE_DAYS} days)`,
+      );
+    }
+  } catch (error) {
+    console.warn(`⚠️ Screenshot cleanup failed: ${error.message}`);
   }
 }
