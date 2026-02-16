@@ -1,0 +1,39 @@
+services:
+  tipsport-bot:
+    build: .
+    container_name: tipsport-bot
+    restart: unless-stopped
+    volumes:
+      # Session persistence (populated by auth.js locally)
+      - ./user_data:/app/user_data
+      # Logs and screenshots for debugging
+      - ./logs:/app/logs
+      - ./screenshots:/app/screenshots
+    env_file:
+      - .env
+    environment:
+      - HEADLESS_MODE=true
+    # Prevent browser crashes from shared memory exhaustion
+    shm_size: "2gb"
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "1.0"
+        reservations:
+          memory: 512M
+          cpus: "0.25"
+    # Health check
+    healthcheck:
+      test: ["CMD", "node", "-e", "console.log('ok')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    # Log rotation
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

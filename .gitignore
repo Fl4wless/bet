@@ -1,0 +1,6 @@
+node_modules
+.env
+user_data/
+logs/
+screenshots/
+processed_urls.json
